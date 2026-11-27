@@ -1,5 +1,6 @@
 import os
 import io
+import time
 import base64
 import requests
 from flask import Flask, request, jsonify, render_template
@@ -7,26 +8,29 @@ from PIL import Image
 
 app = Flask(__name__)
 
-GEMINI_KEYS = [
-    os.environ.get("GEMINI_API_KEY_1"),
-    os.environ.get("GEMINI_API_KEY_2"),
-]
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
-MODELLI = [
-    "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-3.7-flash",
+# (modello, secondi massimi dedicati). Totale 49 + 49 + 20 = 118 s
+# (gunicorn --timeout 120, margine di 2 s)
+TENTATIVI = [
+    ("gemini-3.7-flash", 49),
+    ("gemini-3.5-flash", 49),
+    ("gemini-3.5-flash-lite", 20),
 ]
+BUDGET_TOTALE = 118
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
 
 @app.route('/')
 def index():
     return render_template('index.html')
 
+
 @app.route('/analizza', methods=['POST'])
 def analizza():
+    inizio = time.time()
+
     if 'foto' not in request.files:
         return jsonify({'errore': 'Nessuna foto ricevuta.'}), 400
 
@@ -35,81 +39,80 @@ def analizza():
         return jsonify({'errore': 'File non valido.'}), 400
 
     try:
-        # Comprimi immagine
-        img_bytes = file.read()
-        img = Image.open(io.BytesIO(img_bytes))
+        img = Image.open(io.BytesIO(file.read()))
         img.thumbnail((1024, 1024))
         buf = io.BytesIO()
         img.convert('RGB').save(buf, format='JPEG', quality=75)
         img_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
-
-        payload = {
-            "contents": [{
-                "parts": [
-                    {
-                        "inline_data": {
-                            "mime_type": "image/jpeg",
-                            "data": img_b64
-                        }
-                    },
-                    {
-                        "text": (
-                            "Sei un sistema di lettura contatori idrici. "
-                            "Analizza questa immagine e dimmi SOLO i numeri che vedi "
-                            "sul display del contatore dell'acqua, nell'ordine da sinistra "
-                            "a destra. Rispondi SOLO con i numeri, senza testo aggiuntivo, "
-                            "senza unità di misura, senza spazi. Solo le cifre."
-                        )
-                    }
-                ]
-            }]
-        }
-
-        tentativi_eseguiti = []
-
-        for key_idx, api_key in enumerate(GEMINI_KEYS, start=1):
-            if not api_key:
-                continue
-            for modello in MODELLI:
-                label = f"account_{key_idx} / {modello}"
-                tentativi_eseguiti.append(label)
-                try:
-                    url = f"{BASE_URL}/{modello}:generateContent?key={api_key}"
-                    resp = requests.post(url, json=payload, timeout=10)
-
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        lettura = data['candidates'][0]['content']['parts'][0]['text'].strip()
-                        return jsonify({
-                            'lettura': lettura,
-                            'tentativo_riuscito': label,
-                            'tentativi': tentativi_eseguiti
-                        })
-                    # Qualsiasi errore → prossimo tentativo
-                    else:
-                        continue
-
-                except requests.exceptions.Timeout:
-                    continue
-                except Exception:
-                    continue
-
-        return jsonify({
-            'errore': 'Tutti i server sono temporaneamente occupati. Riprova tra qualche secondo.',
-            'tentativi': tentativi_eseguiti
-        }), 503
-
     except Exception as e:
         return jsonify({'errore': f'Errore elaborazione immagine: {str(e)}'}), 500
 
+    payload = {
+        "contents": [{
+            "parts": [
+                {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}},
+                {"text": (
+                    "Sei un sistema di lettura contatori idrici. "
+                    "Analizza questa immagine e dimmi SOLO i numeri che vedi "
+                    "sul display del contatore dell'acqua, nell'ordine da sinistra "
+                    "a destra. Rispondi SOLO con i numeri, senza testo aggiuntivo, "
+                    "senza unità di misura, senza spazi. Solo le cifre."
+                )}
+            ]
+        }]
+    }
+
+    tentativi = []
+
+    for modello, limite in TENTATIVI:
+        # Non superare mai il budget totale (protezione dal timeout di gunicorn)
+        rimanente = BUDGET_TOTALE - (time.time() - inizio)
+        if rimanente < 3:
+            break
+        limite = min(limite, rimanente)
+
+        t0 = time.time()
+        try:
+            url = f"{BASE_URL}/{modello}:generateContent?key={GEMINI_API_KEY}"
+            resp = requests.post(url, json=payload, timeout=limite)
+            durata = round(time.time() - t0, 1)
+
+            if resp.status_code == 200:
+                try:
+                    data = resp.json()
+                    lettura = data['candidates'][0]['content']['parts'][0]['text'].strip()
+                except Exception:
+                    tentativi.append({'modello': modello, 'esito': 'risposta non valida', 'secondi': durata})
+                    continue
+
+                tentativi.append({'modello': modello, 'esito': 'ok', 'secondi': durata})
+                return jsonify({
+                    'lettura': lettura,
+                    'modello': modello,
+                    'secondi': durata,
+                    'secondi_totali': round(time.time() - inizio, 1),
+                    'tentativi': tentativi
+                })
+
+            tentativi.append({'modello': modello, 'esito': f'errore {resp.status_code}', 'secondi': durata})
+
+        except requests.exceptions.Timeout:
+            tentativi.append({'modello': modello, 'esito': 'timeout', 'secondi': round(time.time() - t0, 1)})
+        except Exception:
+            tentativi.append({'modello': modello, 'esito': 'errore di rete', 'secondi': round(time.time() - t0, 1)})
+
+    return jsonify({
+        'errore': 'Il servizio di lettura è momentaneamente occupato. Riprova tra qualche istante.',
+        'secondi_totali': round(time.time() - inizio, 1),
+        'tentativi': tentativi
+    }), 503
+
+
 @app.route('/modelli')
 def modelli():
-    api_key = GEMINI_KEYS[0]
-    resp = requests.get(
-        f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
-        timeout=10
-    )
+    resp = requests.get(f"{BASE_URL}?key={GEMINI_API_KEY}", timeout=10)
     return resp.json()
+
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5000))

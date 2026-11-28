@@ -1,5 +1,7 @@
 import os
 import io
+import re
+import json
 import time
 import base64
 import requests
@@ -21,6 +23,32 @@ BUDGET_TOTALE = 118
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
+PROMPT = (
+    "Sei un sistema di lettura contatori idrici. Analizza questa immagine ed estrai:\n"
+    "1. \"lettura\": i numeri del display del consumo, nell'ordine da sinistra a destra, "
+    "solo cifre, senza spazi e senza unità di misura.\n"
+    "2. \"matricola\": il numero di matricola (serial number) del contatore, "
+    "di solito stampato sul quadrante o sul corpo del contatore, "
+    "riportato esattamente come appare (lettere e cifre, senza spazi).\n"
+    "Se un dato non è visibile o non è leggibile con certezza, metti null. "
+    "Non inventare nulla. Rispondi SOLO con un oggetto JSON nel formato: "
+    "{\"lettura\": \"...\", \"matricola\": \"...\"}"
+)
+
+
+def estrai_json(testo):
+    """Estrae l'oggetto JSON dalla risposta del modello (anche se racchiuso in ```)."""
+    testo = testo.strip()
+    testo = re.sub(r'^```(?:json)?|```$', '', testo, flags=re.MULTILINE).strip()
+    return json.loads(testo)
+
+
+def pulisci(valore):
+    if valore is None:
+        return None
+    valore = str(valore).strip().replace(" ", "")
+    return valore if valore and valore.lower() != "null" else None
+
 
 @app.route('/')
 def index():
@@ -40,9 +68,10 @@ def analizza():
 
     try:
         img = Image.open(io.BytesIO(file.read()))
-        img.thumbnail((1024, 1024))
+        # Risoluzione più alta di prima: la matricola è spesso stampata in piccolo
+        img.thumbnail((1600, 1600))
         buf = io.BytesIO()
-        img.convert('RGB').save(buf, format='JPEG', quality=75)
+        img.convert('RGB').save(buf, format='JPEG', quality=80)
         img_b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
     except Exception as e:
         return jsonify({'errore': f'Errore elaborazione immagine: {str(e)}'}), 500
@@ -51,21 +80,15 @@ def analizza():
         "contents": [{
             "parts": [
                 {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}},
-                {"text": (
-                    "Sei un sistema di lettura contatori idrici. "
-                    "Analizza questa immagine e dimmi SOLO i numeri che vedi "
-                    "sul display del contatore dell'acqua, nell'ordine da sinistra "
-                    "a destra. Rispondi SOLO con i numeri, senza testo aggiuntivo, "
-                    "senza unità di misura, senza spazi. Solo le cifre."
-                )}
+                {"text": PROMPT}
             ]
-        }]
+        }],
+        "generationConfig": {"responseMimeType": "application/json"}
     }
 
     tentativi = []
 
     for modello, limite in TENTATIVI:
-        # Non superare mai il budget totale (protezione dal timeout di gunicorn)
         rimanente = BUDGET_TOTALE - (time.time() - inizio)
         if rimanente < 3:
             break
@@ -80,7 +103,12 @@ def analizza():
             if resp.status_code == 200:
                 try:
                     data = resp.json()
-                    lettura = data['candidates'][0]['content']['parts'][0]['text'].strip()
+                    testo = data['candidates'][0]['content']['parts'][0]['text']
+                    risultato = estrai_json(testo)
+                    lettura = pulisci(risultato.get('lettura'))
+                    matricola = pulisci(risultato.get('matricola'))
+                    if not lettura:
+                        raise ValueError("lettura mancante")
                 except Exception:
                     tentativi.append({'modello': modello, 'esito': 'risposta non valida', 'secondi': durata})
                     continue
@@ -88,6 +116,7 @@ def analizza():
                 tentativi.append({'modello': modello, 'esito': 'ok', 'secondi': durata})
                 return jsonify({
                     'lettura': lettura,
+                    'matricola': matricola,
                     'modello': modello,
                     'secondi': durata,
                     'secondi_totali': round(time.time() - inizio, 1),

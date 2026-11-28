@@ -10,7 +10,7 @@
         :root {
             --blu: #1a56a0; --blu-sc: #0f3870; --acqua: #e8f4fd;
             --grigio: #6b7280; --bordo: #d1dde8; --sfondo: #f5f8fb;
-            --bianco: #ffffff; --verde: #16a34a; --rosso: #dc2626;
+            --bianco: #ffffff; --verde: #16a34a; --rosso: #dc2626; --arancio: #b45309;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -63,6 +63,12 @@
         .unita { font-size: 14px; color: var(--grigio); margin-top: 6px; }
         .msg-errore { font-size: 14px; color: var(--rosso); line-height: 1.5; }
 
+        .blocco-matricola {
+            margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(0,0,0,0.08);
+        }
+        .matricola { font-family: 'DM Mono', monospace; font-size: 24px; font-weight: 500; color: var(--blu); word-break: break-all; }
+        .matricola.non-rilevata { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 500; color: var(--arancio); line-height: 1.4; }
+
         .dettagli {
             margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(0,0,0,0.08);
             font-family: 'DM Mono', monospace; font-size: 12px; color: var(--grigio); line-height: 1.7; text-align: left;
@@ -75,7 +81,7 @@
 </head>
 <body>
 <header>
-    <h1>Lettura Contatore Acqua (branch v1.3)</h1>
+    <h1>Lettura Contatore Acqua</h1>
     <p>Scatta una foto al contatore per registrare la lettura</p>
 </header>
 
@@ -105,11 +111,17 @@
         <div class="etichetta" id="etichetta">Lettura rilevata</div>
         <div class="numero" id="numeroLetto"></div>
         <div class="unita" id="unita">m³</div>
+
+        <div class="blocco-matricola" id="bloccoMatricola">
+            <div class="etichetta">Matricola contatore</div>
+            <div class="matricola" id="matricola"></div>
+        </div>
+
         <div class="msg-errore" id="msgErrore"></div>
         <div class="dettagli" id="dettagli"></div>
     </div>
 
-    <p class="istruzione">Assicurati che il display del contatore sia ben visibile e illuminato nella foto.</p>
+    <p class="istruzione">Assicurati che il display e il numero di matricola del contatore siano ben visibili e illuminati nella foto.</p>
 </div>
 
 <script>
@@ -125,6 +137,8 @@
     const msgErrore = document.getElementById('msgErrore');
     const etichetta = document.getElementById('etichetta');
     const dettagli = document.getElementById('dettagli');
+    const bloccoMatricola = document.getElementById('bloccoMatricola');
+    const matricola = document.getElementById('matricola');
 
     let fotoSelezionata = null;
     let timer = null;
@@ -153,12 +167,21 @@
         if (data.secondi_totali !== undefined) {
             html += `<div class="riga"><span>Tempo totale</span><span>${data.secondi_totali} s</span></div>`;
         }
-        // Tentativi falliti prima di quello riuscito
         (data.tentativi || []).filter(t => t.esito !== 'ok').forEach(t => {
             html += `<div class="riga ko"><span>✗ ${t.modello}</span><span>${t.esito} (${t.secondi} s)</span></div>`;
         });
         dettagli.innerHTML = html;
         dettagli.style.display = html ? 'block' : 'none';
+    }
+
+    function mostraErrore(testo) {
+        risultato.className = 'risultato errore';
+        etichetta.textContent = 'Attenzione';
+        numeroLetto.style.display = 'none';
+        unita.style.display = 'none';
+        bloccoMatricola.style.display = 'none';
+        msgErrore.style.display = 'block';
+        msgErrore.textContent = testo;
     }
 
     async function invia() {
@@ -190,25 +213,24 @@
                 numeroLetto.textContent = data.lettura;
                 unita.style.display = 'block';
                 msgErrore.style.display = 'none';
+
+                bloccoMatricola.style.display = 'block';
+                if (data.matricola) {
+                    matricola.className = 'matricola';
+                    matricola.textContent = data.matricola;
+                } else {
+                    matricola.className = 'matricola non-rilevata';
+                    matricola.textContent = 'Non rilevata: riprova con una foto che inquadri anche la matricola';
+                }
             } else {
-                risultato.className = 'risultato errore';
-                etichetta.textContent = 'Attenzione';
-                numeroLetto.style.display = 'none';
-                unita.style.display = 'none';
-                msgErrore.style.display = 'block';
-                msgErrore.textContent = data.errore || 'Errore sconosciuto. Riprova.';
+                mostraErrore(data.errore || 'Errore sconosciuto. Riprova.');
             }
             mostraDettagli(data);
 
         } catch (err) {
             const secondi = Math.floor((Date.now() - inizio) / 1000);
             risultato.style.display = 'block';
-            risultato.className = 'risultato errore';
-            etichetta.textContent = 'Attenzione';
-            numeroLetto.style.display = 'none';
-            unita.style.display = 'none';
-            msgErrore.style.display = 'block';
-            msgErrore.textContent = 'Errore di connessione. Controlla la rete e riprova.';
+            mostraErrore('Errore di connessione. Controlla la rete e riprova.');
             dettagli.innerHTML = `<div class="riga"><span>Tempo trascorso</span><span>${secondi} s</span></div>`;
             dettagli.style.display = 'block';
         } finally {

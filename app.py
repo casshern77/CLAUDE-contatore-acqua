@@ -15,8 +15,8 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # (modello, secondi massimi dedicati). Totale 49 + 49 + 20 = 118 s
 # (gunicorn --timeout 120, margine di 2 s)
 TENTATIVI = [
-    ("gemini-3.7-flash", 49),
     ("gemini-3.5-flash", 49),
+    ("gemini-3.7-flash", 49),
     ("gemini-3.5-flash-lite", 20),
 ]
 BUDGET_TOTALE = 118

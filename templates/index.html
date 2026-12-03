@@ -10,7 +10,8 @@
         :root {
             --blu: #1a56a0; --blu-sc: #0f3870; --acqua: #e8f4fd;
             --grigio: #6b7280; --bordo: #d1dde8; --sfondo: #f5f8fb;
-            --bianco: #ffffff; --verde: #16a34a; --rosso: #dc2626; --arancio: #b45309;
+            --bianco: #ffffff; --verde: #16a34a; --verde-sc: #15803d;
+            --rosso: #dc2626; --arancio: #b45309;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -49,6 +50,10 @@
         .btn-invia:active { background: var(--blu-sc); }
         .btn-invia:disabled { opacity: 0.6; cursor: not-allowed; }
         .btn-invia.visibile { display: flex; }
+        .btn-si { background: var(--verde); color: white; }
+        .btn-si:active { background: var(--verde-sc); }
+        .btn-no { background: var(--bianco); color: var(--rosso); border: 1.5px solid var(--rosso); }
+        .btn-no:active { background: #fef2f2; }
         .spinner {
             width: 18px; height: 18px; border: 2.5px solid rgba(255,255,255,0.4);
             border-top-color: white; border-radius: 50%; animation: spin 0.8s linear infinite; display: none;
@@ -57,17 +62,30 @@
 
         .risultato { display: none; margin-top: 20px; padding: 20px; border-radius: 12px; text-align: center; }
         .risultato.successo { background: #f0fdf4; border: 1.5px solid #86efac; }
+        .risultato.neutro { background: var(--acqua); border: 1.5px solid var(--bordo); }
         .risultato.errore { background: #fef2f2; border: 1.5px solid #fca5a5; }
         .etichetta { font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--grigio); margin-bottom: 8px; }
-        .numero { font-family: 'DM Mono', monospace; font-size: 44px; font-weight: 500; color: var(--verde); line-height: 1; }
+        .numero { font-family: 'DM Mono', monospace; font-size: 44px; font-weight: 500; color: var(--verde); line-height: 1; word-break: break-all; }
         .unita { font-size: 14px; color: var(--grigio); margin-top: 6px; }
         .msg-errore { font-size: 14px; color: var(--rosso); line-height: 1.5; }
 
-        .blocco-matricola {
-            margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(0,0,0,0.08);
-        }
+        .blocco-matricola { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(0,0,0,0.08); }
         .matricola { font-family: 'DM Mono', monospace; font-size: 24px; font-weight: 500; color: var(--blu); word-break: break-all; }
         .matricola.non-rilevata { font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 500; color: var(--arancio); line-height: 1.4; }
+
+        /* CONFERMA / INSERIMENTO MANUALE */
+        .conferma { display: none; margin-top: 18px; padding-top: 18px; border-top: 1px solid rgba(0,0,0,0.08); text-align: center; }
+        .domanda { font-size: 16px; font-weight: 600; color: #1f2937; line-height: 1.4; margin-bottom: 14px; }
+        .scelte { display: flex; gap: 10px; }
+        .scelte .btn { padding: 14px 10px; }
+        .conferma input[type="text"] {
+            width: 100%; padding: 14px; font-family: 'DM Mono', monospace; font-size: 26px;
+            text-align: center; border: 1.5px solid var(--bordo); border-radius: 10px;
+            background: var(--bianco); color: #1f2937; margin-bottom: 10px; outline: none;
+        }
+        .conferma input[type="text"]:focus { border-color: var(--blu); }
+        .conferma .msg-errore { margin-bottom: 10px; }
+        .grazie { display: none; margin-top: 14px; font-size: 14px; color: var(--verde-sc); font-weight: 500; }
 
         .dettagli {
             margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(0,0,0,0.08);
@@ -81,7 +99,7 @@
 </head>
 <body>
 <header>
-    <h1>Lettura Contatore Acqua (branch 1.4)</h1>
+    <h1>Lettura Contatore Acqua  (branch v1.5)</h1>
     <p>Scatta una foto al contatore per registrare la lettura</p>
 </header>
 
@@ -101,7 +119,7 @@
 
     <div class="bottoni">
         <button class="btn btn-foto" onclick="document.getElementById('input-foto').click()">Scatta / Scegli foto</button>
-        <button class="btn btn-invia" id="btnInvia" onclick="invia()">
+        <button class="btn btn-invia" id="btnInvia" onclick="eseguiLettura(false)">
             <div class="spinner" id="spinner"></div>
             <span id="btnTesto">Leggi il contatore</span>
         </button>
@@ -117,6 +135,26 @@
             <div class="matricola" id="matricola"></div>
         </div>
 
+        <!-- Richiesta di conferma -->
+        <div class="conferma" id="boxConferma">
+            <div class="domanda">Confermi che la lettura sia corretta?</div>
+            <div class="scelte">
+                <button class="btn btn-si" onclick="rispondi(true)">Sì, è corretta</button>
+                <button class="btn btn-no" onclick="rispondi(false)">No</button>
+            </div>
+        </div>
+
+        <!-- Inserimento manuale (dopo due "No") -->
+        <div class="conferma" id="boxManuale">
+            <div class="domanda" id="testoManuale"></div>
+            <input type="text" id="inputManuale" inputmode="numeric" pattern="[0-9]*" maxlength="10"
+                   placeholder="Es. 123456" autocomplete="off">
+            <div class="msg-errore" id="erroreManuale"></div>
+            <button class="btn btn-si" onclick="confermaManuale()">Conferma lettura</button>
+        </div>
+
+        <div class="grazie" id="grazie">✓ Grazie, lettura confermata.</div>
+
         <div class="msg-errore" id="msgErrore"></div>
         <div class="dettagli" id="dettagli"></div>
     </div>
@@ -125,28 +163,35 @@
 </div>
 
 <script>
-    const inputFoto = document.getElementById('input-foto');
-    const anteprima = document.getElementById('anteprima');
-    const placeholder = document.getElementById('placeholder');
-    const btnInvia = document.getElementById('btnInvia');
-    const btnTesto = document.getElementById('btnTesto');
-    const spinner = document.getElementById('spinner');
-    const risultato = document.getElementById('risultato');
-    const numeroLetto = document.getElementById('numeroLetto');
-    const unita = document.getElementById('unita');
-    const msgErrore = document.getElementById('msgErrore');
-    const etichetta = document.getElementById('etichetta');
-    const dettagli = document.getElementById('dettagli');
-    const bloccoMatricola = document.getElementById('bloccoMatricola');
-    const matricola = document.getElementById('matricola');
+    const $ = id => document.getElementById(id);
+
+    const inputFoto = $('input-foto'), anteprima = $('anteprima'), placeholder = $('placeholder');
+    const btnInvia = $('btnInvia'), btnTesto = $('btnTesto'), spinner = $('spinner');
+    const risultato = $('risultato'), etichetta = $('etichetta');
+    const numeroLetto = $('numeroLetto'), unita = $('unita'), msgErrore = $('msgErrore');
+    const bloccoMatricola = $('bloccoMatricola'), matricola = $('matricola');
+    const boxConferma = $('boxConferma'), boxManuale = $('boxManuale');
+    const testoManuale = $('testoManuale'), inputManuale = $('inputManuale'), erroreManuale = $('erroreManuale');
+    const grazie = $('grazie'), dettagli = $('dettagli');
 
     let fotoSelezionata = null;
     let timer = null;
+    let numLetture = 0;       // quante letture Gemini sono state fatte per questa foto
+    let ultimaLettura = null; // ultima lettura proposta da Gemini
 
+    // Solo cifre nel campo di inserimento manuale
+    inputManuale.addEventListener('input', () => {
+        inputManuale.value = inputManuale.value.replace(/\D/g, '');
+        erroreManuale.textContent = '';
+    });
+
+    // Nuova foto → riparte tutto da zero
     inputFoto.addEventListener('change', function () {
         const file = this.files[0];
         if (!file) return;
         fotoSelezionata = file;
+        numLetture = 0;
+        ultimaLettura = null;
         const reader = new FileReader();
         reader.onload = e => {
             anteprima.src = e.target.result;
@@ -156,7 +201,33 @@
         reader.readAsDataURL(file);
         btnInvia.classList.add('visibile');
         risultato.style.display = 'none';
+        nascondiBox();
     });
+
+    function nascondiBox() {
+        boxConferma.style.display = 'none';
+        boxManuale.style.display = 'none';
+        grazie.style.display = 'none';
+    }
+
+    function avviaCaricamento(testo) {
+        btnInvia.classList.add('visibile');
+        btnInvia.disabled = true;
+        spinner.style.display = 'block';
+        const inizio = Date.now();
+        btnTesto.textContent = `${testo} 0 s`;
+        timer = setInterval(() => {
+            btnTesto.textContent = `${testo} ${Math.floor((Date.now() - inizio) / 1000)} s`;
+        }, 500);
+        return inizio;
+    }
+
+    function fermaCaricamento() {
+        clearInterval(timer);
+        btnInvia.disabled = false;
+        spinner.style.display = 'none';
+        btnTesto.textContent = 'Leggi il contatore';
+    }
 
     function mostraDettagli(data) {
         let html = '';
@@ -175,6 +246,8 @@
     }
 
     function mostraErrore(testo) {
+        nascondiBox();
+        risultato.style.display = 'block';
         risultato.className = 'risultato errore';
         etichetta.textContent = 'Attenzione';
         numeroLetto.style.display = 'none';
@@ -184,60 +257,120 @@
         msgErrore.textContent = testo;
     }
 
-    async function invia() {
+    function mostraMatricola(data) {
+        bloccoMatricola.style.display = 'block';
+        if (data.matricola) {
+            matricola.className = 'matricola';
+            matricola.textContent = data.matricola;
+        } else {
+            matricola.className = 'matricola non-rilevata';
+            matricola.textContent = 'Non rilevata: riprova con una foto che inquadri anche la matricola';
+        }
+    }
+
+    // Mostra la lettura di Gemini e chiede conferma
+    function mostraLetturaDaConfermare(data) {
+        nascondiBox();
+        risultato.style.display = 'block';
+        risultato.className = 'risultato successo';
+        etichetta.textContent = numLetture > 1 ? 'Nuova lettura rilevata' : 'Lettura rilevata';
+        numeroLetto.style.display = 'block';
+        numeroLetto.textContent = data.lettura;
+        unita.style.display = 'block';
+        msgErrore.style.display = 'none';
+        mostraMatricola(data);
+        boxConferma.style.display = 'block';
+        btnInvia.classList.remove('visibile');   // durante la conferma il pulsante non serve
+    }
+
+    // Dopo due "No" (o rilettura fallita): l'utente digita la lettura
+    function mostraInserimentoManuale(messaggio) {
+        nascondiBox();
+        risultato.style.display = 'block';
+        risultato.className = 'risultato neutro';
+        etichetta.textContent = 'Inserimento manuale';
+        numeroLetto.style.display = 'none';
+        unita.style.display = 'none';
+        msgErrore.style.display = 'none';
+        testoManuale.textContent = messaggio;
+        inputManuale.value = '';
+        erroreManuale.textContent = '';
+        boxManuale.style.display = 'block';
+        btnInvia.classList.remove('visibile');
+        inputManuale.focus();
+    }
+
+    function letturaConfermata(valore, manuale) {
+        nascondiBox();
+        risultato.className = 'risultato successo';
+        etichetta.textContent = manuale ? 'Lettura inserita manualmente' : 'Lettura confermata';
+        numeroLetto.style.display = 'block';
+        numeroLetto.textContent = valore;
+        unita.style.display = 'block';
+        msgErrore.style.display = 'none';
+        grazie.style.display = 'block';
+        btnInvia.classList.remove('visibile');
+    }
+
+    // Risposta dell'utente alla domanda di conferma
+    function rispondi(siCorretta) {
+        if (siCorretta) {
+            letturaConfermata(ultimaLettura, false);
+        } else if (numLetture < 2) {
+            eseguiLettura(true);                     // prima volta "No" → nuova lettura
+        } else {
+            mostraInserimentoManuale('Ci dispiace, non siamo riusciti a leggere correttamente. Digita tu la lettura del contatore (solo le cifre del display).');
+        }
+    }
+
+    function confermaManuale() {
+        const valore = inputManuale.value.trim();
+        if (!valore) {
+            erroreManuale.textContent = 'Inserisci le cifre della lettura.';
+            return;
+        }
+        letturaConfermata(valore, true);
+    }
+
+    // rilettura = true quando l'utente ha risposto "No" alla prima lettura
+    async function eseguiLettura(rilettura) {
         if (!fotoSelezionata) return;
 
-        btnInvia.disabled = true;
-        spinner.style.display = 'block';
         risultato.style.display = 'none';
-
-        const inizio = Date.now();
-        btnTesto.textContent = 'Analisi in corso... 0 s';
-        timer = setInterval(() => {
-            btnTesto.textContent = `Analisi in corso... ${Math.floor((Date.now() - inizio) / 1000)} s`;
-        }, 500);
+        nascondiBox();
+        const inizio = avviaCaricamento(rilettura ? 'Nuova lettura in corso...' : 'Analisi in corso...');
 
         const formData = new FormData();
         formData.append('foto', fotoSelezionata);
+        if (rilettura && ultimaLettura) formData.append('lettura_errata', ultimaLettura);
 
         try {
             const res = await fetch('/analizza', { method: 'POST', body: formData });
             const data = await res.json();
-
-            risultato.style.display = 'block';
+            fermaCaricamento();
 
             if (data.lettura) {
-                risultato.className = 'risultato successo';
-                etichetta.textContent = 'Lettura rilevata';
-                numeroLetto.style.display = 'block';
-                numeroLetto.textContent = data.lettura;
-                unita.style.display = 'block';
-                msgErrore.style.display = 'none';
-
-                bloccoMatricola.style.display = 'block';
-                if (data.matricola) {
-                    matricola.className = 'matricola';
-                    matricola.textContent = data.matricola;
-                } else {
-                    matricola.className = 'matricola non-rilevata';
-                    matricola.textContent = 'Non rilevata: riprova con una foto che inquadri anche la matricola';
-                }
+                numLetture++;
+                ultimaLettura = data.lettura;
+                mostraLetturaDaConfermare(data);
+            } else if (rilettura) {
+                // La rilettura non è riuscita: si passa all'inserimento manuale
+                mostraInserimentoManuale('Non è stato possibile effettuare una nuova lettura. Digita tu la lettura del contatore (solo le cifre del display).');
             } else {
                 mostraErrore(data.errore || 'Errore sconosciuto. Riprova.');
             }
             mostraDettagli(data);
 
         } catch (err) {
+            fermaCaricamento();
             const secondi = Math.floor((Date.now() - inizio) / 1000);
-            risultato.style.display = 'block';
-            mostraErrore('Errore di connessione. Controlla la rete e riprova.');
+            if (rilettura) {
+                mostraInserimentoManuale('Non è stato possibile effettuare una nuova lettura. Digita tu la lettura del contatore (solo le cifre del display).');
+            } else {
+                mostraErrore('Errore di connessione. Controlla la rete e riprova.');
+            }
             dettagli.innerHTML = `<div class="riga"><span>Tempo trascorso</span><span>${secondi} s</span></div>`;
             dettagli.style.display = 'block';
-        } finally {
-            clearInterval(timer);
-            btnInvia.disabled = false;
-            spinner.style.display = 'none';
-            btnTesto.textContent = 'Leggi il contatore';
         }
     }
 </script>

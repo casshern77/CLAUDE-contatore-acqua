@@ -76,11 +76,24 @@ def analizza():
     except Exception as e:
         return jsonify({'errore': f'Errore elaborazione immagine: {str(e)}'}), 500
 
+    # Se l'utente ha rifiutato una lettura precedente, la comunichiamo al modello.
+    # Si accettano solo cifre (max 12) per evitare di inserire testo arbitrario nel prompt.
+    errata = re.sub(r'\D', '', request.form.get('lettura_errata', ''))[:12]
+    prompt = PROMPT
+    if errata:
+        prompt += (
+            f"\nNOTA: in una lettura precedente di questa stessa immagine era stato letto "
+            f"\"{errata}\", ma l'utente ha indicato che NON è corretto. "
+            f"Riesamina con particolare attenzione ogni singola cifra del display, "
+            f"distinguendo bene le cifre simili (es. 1/7, 3/8, 5/6, 0/8) e controllando "
+            f"di non aver saltato o aggiunto cifre. Rispondi con ciò che vedi realmente."
+        )
+
     payload = {
         "contents": [{
             "parts": [
                 {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}},
-                {"text": PROMPT}
+                {"text": prompt}
             ]
         }],
         "generationConfig": {"responseMimeType": "application/json"}

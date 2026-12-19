@@ -17,8 +17,8 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # Il budget totale (118 s) resta sotto il timeout di gunicorn (120 s): se i primi
 # tentativi consumano tempo, l'ultimo viene accorciato automaticamente.
 TENTATIVI = [
-    ("gemini-3.5-flash-lite", 40),
     ("gemini-3.7-flash", 40),
+    ("gemini-3.5-flash-lite", 40),
     ("gemini-3.5-flash", 40),
 ]
 BUDGET_TOTALE = 118

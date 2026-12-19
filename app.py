@@ -244,6 +244,12 @@ def conferma():
         return jsonify({'ok': False, 'errore': 'Errore di registrazione.'}), 500
 
 
+@app.route('/salute')
+def salute():
+    """Indirizzo leggero per i controlli periodici: non usa né Gemini né il database."""
+    return "ok", 200
+
+
 @app.route('/modelli')
 def modelli():
     resp = requests.get(f"{BASE_URL}?key={GEMINI_API_KEY}", timeout=10)

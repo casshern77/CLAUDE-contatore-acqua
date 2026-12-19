@@ -99,7 +99,7 @@
 </head>
 <body>
 <header>
-    <h1>Lettura Contatore Acqua  (branch v1.5)</h1>
+    <h1>Lettura Contatore Acqua</h1>
     <p>Scatta una foto al contatore per registrare la lettura</p>
 </header>
 
@@ -139,9 +139,10 @@
         <div class="conferma" id="boxConferma">
             <div class="domanda">Confermi che la lettura sia corretta?</div>
             <div class="scelte">
-                <button class="btn btn-si" onclick="rispondi(true)">Sì, è corretta</button>
-                <button class="btn btn-no" onclick="rispondi(false)">No</button>
+                <button class="btn btn-si" id="btnSi" onclick="rispondi(true)">Sì, è corretta</button>
+                <button class="btn btn-no" id="btnNo" onclick="rispondi(false)">No</button>
             </div>
+            <div class="msg-errore" id="erroreConferma" style="margin-top:10px"></div>
         </div>
 
         <!-- Inserimento manuale (dopo due "No") -->
@@ -150,10 +151,10 @@
             <input type="text" id="inputManuale" inputmode="numeric" pattern="[0-9]*" maxlength="10"
                    placeholder="Es. 123456" autocomplete="off">
             <div class="msg-errore" id="erroreManuale"></div>
-            <button class="btn btn-si" onclick="confermaManuale()">Conferma lettura</button>
+            <button class="btn btn-si" id="btnConfermaManuale" onclick="confermaManuale()">Conferma lettura</button>
         </div>
 
-        <div class="grazie" id="grazie">✓ Grazie, lettura confermata.</div>
+        <div class="grazie" id="grazie">✓ Grazie, lettura confermata e registrata.</div>
 
         <div class="msg-errore" id="msgErrore"></div>
         <div class="dettagli" id="dettagli"></div>
@@ -178,6 +179,8 @@
     let timer = null;
     let numLetture = 0;       // quante letture Gemini sono state fatte per questa foto
     let ultimaLettura = null; // ultima lettura proposta da Gemini
+    let ultimoModello = null;
+    let ultimaMatricola = null;
 
     // Solo cifre nel campo di inserimento manuale
     inputManuale.addEventListener('input', () => {
@@ -279,6 +282,7 @@
         unita.style.display = 'block';
         msgErrore.style.display = 'none';
         mostraMatricola(data);
+        $('erroreConferma').textContent = '';
         boxConferma.style.display = 'block';
         btnInvia.classList.remove('visibile');   // durante la conferma il pulsante non serve
     }
@@ -312,10 +316,37 @@
         btnInvia.classList.remove('visibile');
     }
 
+    // Registra la lettura confermata sul server (database)
+    async function salvaLettura(valore, manuale, elementoErrore, bottoni) {
+        elementoErrore.textContent = '';
+        bottoni.forEach(b => b.disabled = true);
+        try {
+            const res = await fetch('/conferma', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    lettura: valore,
+                    matricola: ultimaMatricola,
+                    origine: manuale ? 'manuale' : 'gemini',
+                    lettura_gemini: ultimaLettura,
+                    modello: ultimoModello,
+                    n_letture: numLetture
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error('registrazione fallita');
+            letturaConfermata(valore, manuale);
+        } catch (err) {
+            elementoErrore.textContent = 'Non è stato possibile registrare la lettura. Riprova tra qualche istante.';
+        } finally {
+            bottoni.forEach(b => b.disabled = false);
+        }
+    }
+
     // Risposta dell'utente alla domanda di conferma
     function rispondi(siCorretta) {
         if (siCorretta) {
-            letturaConfermata(ultimaLettura, false);
+            salvaLettura(ultimaLettura, false, $('erroreConferma'), [$('btnSi'), $('btnNo')]);
         } else if (numLetture < 2) {
             eseguiLettura(true);                     // prima volta "No" → nuova lettura
         } else {
@@ -329,7 +360,7 @@
             erroreManuale.textContent = 'Inserisci le cifre della lettura.';
             return;
         }
-        letturaConfermata(valore, true);
+        salvaLettura(valore, true, erroreManuale, [$('btnConfermaManuale')]);
     }
 
     // rilettura = true quando l'utente ha risposto "No" alla prima lettura
@@ -352,6 +383,8 @@
             if (data.lettura) {
                 numLetture++;
                 ultimaLettura = data.lettura;
+                ultimoModello = data.modello || null;
+                ultimaMatricola = data.matricola || null;
                 mostraLetturaDaConfermare(data);
             } else if (rilettura) {
                 // La rilettura non è riuscita: si passa all'inserimento manuale

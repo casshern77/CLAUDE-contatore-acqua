@@ -7,6 +7,7 @@ import base64
 import requests
 from flask import Flask, request, jsonify, render_template
 from PIL import Image
+import psycopg
 
 app = Flask(__name__)
 
@@ -148,6 +149,98 @@ def analizza():
         'secondi_totali': round(time.time() - inizio, 1),
         'tentativi': tentativi
     }), 503
+
+
+
+# ---------------------------------------------------------------------------
+# DATABASE (Neon / PostgreSQL)
+# ---------------------------------------------------------------------------
+# La connection string viene cercata, nell'ordine:
+#   1. variabile d'ambiente DATABASE_URL
+#   2. Secret File di Render: /etc/secrets/DB_string_connection.env
+#   3. lo stesso file nella cartella dell'app
+# Il file può contenere solo la stringa oppure DATABASE_URL=postgresql://...
+DB_SECRET_FILES = ("/etc/secrets/DB_string_connection.env", "DB_string_connection.env")
+
+SQL_CREA_TABELLA = """
+CREATE TABLE IF NOT EXISTS letture (
+    id             SERIAL PRIMARY KEY,
+    data_ora       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    matricola      TEXT,
+    lettura        TEXT NOT NULL,
+    origine        TEXT NOT NULL,
+    lettura_gemini TEXT,
+    modello        TEXT,
+    n_letture      INTEGER
+)
+"""
+
+_db_pronto = False
+
+
+def leggi_database_url():
+    url = os.environ.get("DATABASE_URL")
+    if url and url.strip():
+        return url.strip()
+    for percorso in DB_SECRET_FILES:
+        if os.path.exists(percorso):
+            with open(percorso, encoding="utf-8") as f:
+                m = re.search(r'postgres(?:ql)?://[^\s\'"]+', f.read())
+            if m:
+                return m.group(0)
+    return None
+
+
+def apri_connessione():
+    global _db_pronto
+    url = leggi_database_url()
+    if not url:
+        raise RuntimeError("connection string del database non trovata")
+    conn = psycopg.connect(url, connect_timeout=10)
+    if not _db_pronto:
+        conn.execute(SQL_CREA_TABELLA)
+        conn.commit()
+        _db_pronto = True
+    return conn
+
+
+ORIGINI_AMMESSE = {"gemini", "manuale"}
+MODELLI_AMMESSI = {m for m, _ in TENTATIVI}
+
+
+@app.route('/conferma', methods=['POST'])
+def conferma():
+    """Registra la lettura confermata (o digitata) dall'utente."""
+    dati = request.get_json(silent=True) or {}
+
+    lettura = re.sub(r'\D', '', str(dati.get('lettura') or ''))
+    if not (1 <= len(lettura) <= 10):
+        return jsonify({'ok': False, 'errore': 'Lettura non valida.'}), 400
+
+    origine = dati.get('origine')
+    if origine not in ORIGINI_AMMESSE:
+        return jsonify({'ok': False, 'errore': 'Origine non valida.'}), 400
+
+    matricola = re.sub(r'[^A-Za-z0-9\-_./]', '', str(dati.get('matricola') or ''))[:30] or None
+    lettura_gemini = re.sub(r'\D', '', str(dati.get('lettura_gemini') or ''))[:12] or None
+    modello = dati.get('modello') if dati.get('modello') in MODELLI_AMMESSI else None
+    try:
+        n_letture = max(0, min(int(dati.get('n_letture') or 0), 5))
+    except (TypeError, ValueError):
+        n_letture = 0
+
+    try:
+        with apri_connessione() as conn:
+            riga = conn.execute(
+                "INSERT INTO letture (matricola, lettura, origine, lettura_gemini, modello, n_letture) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (matricola, lettura, origine, lettura_gemini, modello, n_letture)
+            ).fetchone()
+        return jsonify({'ok': True, 'id': riga[0]})
+    except Exception as e:
+        # Si registra solo il tipo di errore: il messaggio potrebbe contenere dati di connessione
+        app.logger.error("Errore salvataggio lettura: %s", type(e).__name__)
+        return jsonify({'ok': False, 'errore': 'Errore di registrazione.'}), 500
 
 
 @app.route('/modelli')

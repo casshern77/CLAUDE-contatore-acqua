@@ -17,9 +17,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # Il budget totale (118 s) resta sotto il timeout di gunicorn (120 s): se i primi
 # tentativi consumano tempo, l'ultimo viene accorciato automaticamente.
 TENTATIVI = [
-    ("gemini-3.7-flash", 40),
+    ("gemini-3.8-flash", 40),
     ("gemini-3.5-flash-lite", 40),
-    ("gemini-3.5-flash", 40),
+    ("gemini-3.6-flash", 40),
 ]
 BUDGET_TOTALE = 118
 
@@ -128,11 +128,16 @@ def analizza():
                     tentativi.append({'modello': modello, 'esito': 'risposta non valida', 'secondi': durata})
                     continue
 
-                tentativi.append({'modello': modello, 'esito': 'ok', 'secondi': durata})
+                # Il modello che ha davvero risposto: Google può reindirizzare i nomi vecchi
+                modello_reale = data.get('modelVersion')
+                if not (isinstance(modello_reale, str) and re.fullmatch(r'[A-Za-z0-9.\-_]{1,50}', modello_reale)):
+                    modello_reale = modello
+
+                tentativi.append({'modello': modello_reale, 'esito': 'ok', 'secondi': durata})
                 return jsonify({
                     'lettura': lettura,
                     'matricola': matricola,
-                    'modello': modello,
+                    'modello': modello_reale,
                     'secondi': durata,
                     'secondi_totali': round(time.time() - inizio, 1),
                     'tentativi': tentativi
@@ -206,7 +211,6 @@ def apri_connessione():
 
 
 ORIGINI_AMMESSE = {"gemini", "manuale"}
-MODELLI_AMMESSI = {m for m, _ in TENTATIVI}
 
 
 @app.route('/conferma', methods=['POST'])
@@ -224,7 +228,9 @@ def conferma():
 
     matricola = re.sub(r'[^A-Za-z0-9\-_./]', '', str(dati.get('matricola') or ''))[:30] or None
     lettura_gemini = re.sub(r'\D', '', str(dati.get('lettura_gemini') or ''))[:12] or None
-    modello = dati.get('modello') if dati.get('modello') in MODELLI_AMMESSI else None
+    modello = dati.get('modello')
+    if not (isinstance(modello, str) and re.fullmatch(r'[A-Za-z0-9.\-_]{1,50}', modello)):
+        modello = None
     try:
         n_letture = max(0, min(int(dati.get('n_letture') or 0), 5))
     except (TypeError, ValueError):
